@@ -15,7 +15,8 @@ export type LogType =
   | 'sleep'
   | 'exercise'
   | 'diet'
-  | 'other';
+  | 'other'
+  | 'attachment_note';
 
 /** 周期阶段（daily_states.cycle_phase） */
 export type CyclePhase = 'menstrual' | 'follicular' | 'ovulation' | 'luteal';
@@ -57,6 +58,23 @@ export type KnowledgeCategory =
   | 'sleep'
   | 'general';
 
+/** Haiku 结构化抽取（Edge `chat` 写入 assistant metadata） */
+export interface StructuredChatExtraction {
+  extractions: Array<{
+    category: string;
+    value: string;
+    severity: number | null;
+    confidence: number;
+    needs_clarification: boolean;
+    clarification_question: string | null;
+  }>;
+  is_aha_moment: boolean;
+  topics: string[];
+  overall_state: 'positive' | 'neutral' | 'negative' | 'unclear';
+  should_checkin: boolean;
+  checkin_dimensions: string[];
+}
+
 /** chat_messages.metadata / AI 侧结构化抽取 */
 export interface MessageMetadata {
   /** 从消息中识别的情绪标签 */
@@ -71,6 +89,11 @@ export interface MessageMetadata {
   topics?: string[];
   /** 发送消息时推断的周期第几天 */
   cycle_day_at_message?: number;
+  /** Edge：完整 Haiku 抽取结果 */
+  structured_extraction?: StructuredChatExtraction;
+  overall_state?: StructuredChatExtraction['overall_state'];
+  cycle_hints_applied?: Record<string, unknown>;
+  health_import_rows?: number;
 }
 
 /** user_insights.insight_data — 周更用户画像 JSON */
@@ -106,6 +129,20 @@ export interface UserInsightData {
   }>;
   current_focus?: string[];
   health_summary?: string;
+  health_data_patterns?: {
+    hrv_trend?: string;
+    sleep_pattern?: string;
+    activity_pattern?: string;
+    resting_hr_pattern?: string;
+  };
+  cross_dimension_correlations?: Array<{
+    dimensions?: string[];
+    pattern?: string;
+    confidence?: number;
+    cycles_observed?: number;
+  }>;
+  new_patterns_this_week?: string[];
+  patterns_needing_more_data?: string[];
 }
 
 /** 登录用户基础资料（public.profiles） */
@@ -203,7 +240,12 @@ export interface SymptomLog {
 }
 
 /** symptom_logs.source */
-export type SymptomLogSource = "manual" | "healthkit" | "health_connect" | "chat_import";
+export type SymptomLogSource =
+  | 'manual'
+  | 'healthkit'
+  | 'health_connect'
+  | 'chat_import'
+  | 'ai_extracted';
 
 /** 对话会话（public.chat_sessions） */
 export interface ChatSession {
@@ -261,6 +303,11 @@ export interface DailyState {
   generated_at: string;
   /** 用户首次查看时间 */
   viewed_at: string | null;
+  /** 主洞察事件 */
+  primary_insight_id: string | null;
+  data_dimensions: string[] | null;
+  health_summary: Record<string, unknown> | null;
+  led_to_chat: boolean;
 }
 
 /** 版本化用户画像（public.user_insights） */
@@ -333,6 +380,8 @@ export interface AiProactiveLog {
   linked_session_id: string | null;
   /** 记录创建时间 */
   created_at: string;
+  source_insight_id: string | null;
+  onboarding_day: number | null;
 }
 
 /** RAG 知识片段（public.knowledge_base） */
@@ -363,4 +412,253 @@ export interface KnowledgeBase {
   created_at: string;
   /** 更新时间 */
   updated_at: string;
+}
+
+/** 健康数据分类（health_records.category） */
+export type HealthCategory =
+  | 'reproductive'
+  | 'sleep'
+  | 'heart'
+  | 'activity'
+  | 'body'
+  | 'nutrition'
+  | 'mental'
+  | 'symptom';
+
+/** 健康数据具体类型（health_records.data_type，与 App 枚举对齐） */
+export type HealthDataType =
+  | 'menstrual_flow'
+  | 'ovulation_test'
+  | 'basal_body_temperature'
+  | 'cervical_mucus'
+  | 'sexual_activity'
+  | 'intermenstrual_bleeding'
+  | 'sleep_session'
+  | 'sleep_stage_rem'
+  | 'sleep_stage_deep'
+  | 'sleep_stage_core'
+  | 'sleep_stage_awake'
+  | 'time_in_bed'
+  | 'heart_rate'
+  | 'resting_heart_rate'
+  | 'hrv'
+  | 'spo2'
+  | 'steps'
+  | 'active_energy'
+  | 'distance'
+  | 'workout'
+  | 'vo2_max'
+  | 'stand_time'
+  | 'weight'
+  | 'body_fat'
+  | 'body_temperature'
+  | 'bmi'
+  | 'water'
+  | 'caffeine'
+  | 'iron'
+  | 'energy_consumed'
+  | 'state_of_mind'
+  | 'mindful_session'
+  | 'abdominal_cramps'
+  | 'bloating'
+  | 'acne'
+  | 'breast_pain'
+  | 'headache'
+  | 'lower_back_pain'
+  | 'mood_changes'
+  | 'nausea'
+  | 'fatigue'
+  | 'sleep_changes'
+  | 'appetite_changes'
+  | 'hot_flashes'
+  | 'night_sweats'
+  | 'pelvic_pain'
+  | 'vaginal_dryness';
+
+/** 数据来源设备（health_records.source_device） */
+export type SourceDevice =
+  | 'apple_watch'
+  | 'iphone'
+  | 'oura'
+  | 'fitbit'
+  | 'samsung'
+  | 'xiaomi'
+  | 'manual'
+  | 'other';
+
+/** health_sync_log.status */
+export type SyncStatus = 'pending' | 'syncing' | 'completed' | 'failed' | 'partial';
+
+/** health_sync_log.sync_type */
+export type SyncType = 'full' | 'incremental' | 'manual';
+
+/** 健康记录（public.health_records） */
+export interface HealthRecord {
+  id: string;
+  user_id: string;
+  category: HealthCategory | string;
+  data_type: HealthDataType | string;
+  value_numeric: number | null;
+  value_text: string | null;
+  unit: string | null;
+  recorded_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  source: 'healthkit' | 'health_connect' | 'manual' | 'ai_inferred';
+  source_device: SourceDevice | string | null;
+  source_app: string | null;
+  cycle_day: number | null;
+  cycle_phase: CyclePhase | string | null;
+  is_aggregated: boolean;
+  raw_data: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 同步日志（public.health_sync_log） */
+export interface HealthSyncLog {
+  id: string;
+  user_id: string;
+  source: 'healthkit' | 'health_connect';
+  sync_type: SyncType;
+  data_types_requested: string[];
+  date_range_start: string | null;
+  date_range_end: string | null;
+  status: SyncStatus;
+  records_fetched: number;
+  records_inserted: number;
+  records_skipped: number;
+  records_failed: number;
+  error_message: string | null;
+  error_details: Record<string, unknown> | null;
+  started_at: string;
+  completed_at: string | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+/** insight_events.insight_type */
+export type InsightType =
+  | 'historical_pattern'
+  | 'daily_micro'
+  | 'pattern_repeat'
+  | 'cross_dimension'
+  | 'normalization'
+  | 'correlation_discovery'
+  | 'weekly_letter'
+  | 'prediction'
+  | 'prediction_validated'
+  | 'deep_correlation'
+  | 'cycle_comparison'
+  | 'monthly_panorama'
+  | 'quarterly_deep'
+  | 'annual_book'
+  | 'anomaly_alert'
+  | 'daily_state'
+  | 'self_book_chapter';
+
+export type InsightReaction = 'liked' | 'dismissed' | 'replied';
+
+export type HealthDimension =
+  | 'menstrual'
+  | 'ovulation'
+  | 'bbt'
+  | 'cervical_mucus'
+  | 'sleep'
+  | 'sleep_stages'
+  | 'heart_rate'
+  | 'resting_heart_rate'
+  | 'hrv'
+  | 'spo2'
+  | 'steps'
+  | 'exercise'
+  | 'weight'
+  | 'body_temperature'
+  | 'mood'
+  | 'energy'
+  | 'cycle_phase'
+  | 'symptoms'
+  | 'nutrition'
+  | 'mindfulness';
+
+/** 洞察事件（public.insight_events） */
+export interface InsightEvent {
+  id: string;
+  user_id: string;
+  insight_type: InsightType | string;
+  title: string | null;
+  content: string;
+  data_dimensions: HealthDimension[] | string[] | null;
+  data_date_range_start: string | null;
+  data_date_range_end: string | null;
+  cycle_day: number | null;
+  cycle_phase: CyclePhase | string | null;
+  onboarding_day: number | null;
+  related_insight_id: string | null;
+  linked_chat_session_id: string | null;
+  linked_self_book_chapter_id: string | null;
+  scheduled_for: string | null;
+  delivered_at: string | null;
+  viewed_at: string | null;
+  user_reaction: InsightReaction | null;
+  user_feedback: string | null;
+  confidence_score: number | null;
+  model_used: string | null;
+  prompt_tokens: number | null;
+  is_delivered: boolean;
+  is_read: boolean;
+  created_at: string;
+}
+
+/** 五维能量维度（Tide Star） */
+export type TideStarDimension = 'cycle' | 'sleep' | 'movement' | 'nutrition' | 'mood';
+
+/** 每日五维评分（daily_dimensions） */
+export interface DailyDimensions {
+  id: string;
+  user_id: string;
+  date: string;
+  cycle_score: number | null;
+  sleep_score: number | null;
+  movement_score: number | null;
+  nutrition_score: number | null;
+  mood_score: number | null;
+  overall_energy: number | null;
+  ai_cycle_score: number | null;
+  ai_sleep_score: number | null;
+  ai_movement_score: number | null;
+  ai_nutrition_score: number | null;
+  ai_mood_score: number | null;
+  user_adjusted: boolean;
+  score_breakdown: ScoreBreakdown | null;
+  daily_insight: string | null;
+  star_description: string | null;
+  cross_dimension_insight: string | null;
+  cycle_day: number | null;
+  cycle_phase: CyclePhase | string | null;
+  generated_at: string;
+  updated_at: string;
+}
+
+export interface DimensionBreakdown {
+  final: number | null;
+  data_source?: string;
+  [key: string]: unknown;
+}
+
+export interface ScoreBreakdown {
+  cycle: DimensionBreakdown;
+  sleep: DimensionBreakdown;
+  movement: DimensionBreakdown;
+  nutrition: DimensionBreakdown;
+  mood: DimensionBreakdown;
+}
+
+export interface TideStarScores {
+  cycle: number | null;
+  sleep: number | null;
+  movement: number | null;
+  nutrition: number | null;
+  mood: number | null;
+  overall: number | null;
 }

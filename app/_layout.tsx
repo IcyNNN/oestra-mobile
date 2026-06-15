@@ -14,6 +14,7 @@ import {
 import { Inter_400Regular, Inter_500Medium, Inter_700Bold } from "@expo-google-fonts/inter";
 
 import { AuthProvider } from "../src/lib/auth";
+import { LocaleProvider } from "../src/i18n";
 
 SplashScreen.preventAutoHideAsync().catch(() => {
   // No-op: splash may already be hidden in dev fast refresh.
@@ -40,16 +41,18 @@ export default function RootLayout() {
   }
 
   return (
-    <AuthProvider>
-      <StatusBar style="dark" />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: {
-            backgroundColor: "#FAF7F2",
-          },
-        }}
-      />
-    </AuthProvider>
+    <LocaleProvider>
+      <AuthProvider>
+        <StatusBar style="dark" />
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: {
+              backgroundColor: "#FAF7F2",
+            },
+          }}
+        />
+      </AuthProvider>
+    </LocaleProvider>
   );
 }
