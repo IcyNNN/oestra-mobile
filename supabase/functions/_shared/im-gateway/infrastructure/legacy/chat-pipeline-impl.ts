@@ -14,6 +14,7 @@ import {
 } from "../../domain/canonical/types.ts";
 import type { ConversationProvider } from "../../domain/contracts/conversation-provider.ts";
 import { PipelineHttpError } from "../pipeline-http-error.ts";
+import { computeAndUpsertDailyDimensions } from "../../../tide-star/compute-daily-dimensions.ts";
 
 /** 与 App `healthSync`（约 120d）对齐：云端 health_records 作为建档 + 全会话的长期底座。 */
 const CONTEXT_HEALTH_RECORDS_DAYS = 120;
@@ -421,10 +422,11 @@ AI回复：${JSON.stringify(aiReply)}
 3. "今天头痛得厉害"明确且具体——confidence设为0.95，不需要追问
 4. "有点不舒服"太模糊——confidence设为0.3，需要追问"哪里不舒服？"
 5. severity从用户的语气强度推断："有点"=2, "挺"=3, "很"=4, "特别/非常"=5
-6. 如果用户消息里没有任何健康相关信息，返回空的extractions数组
-7. is_aha_moment只有在AI回复中包含跨症状关联洞察时才为true
-8. should_checkin：如果今天还没有做过身体check-in，且对话进行到自然可以问一句的时候，设为true
-9. checkin_dimensions：基于当前周期阶段选择最相关的2个维度：
+6. 用户说"心情还可以/还行/不错"等，category设为mood，value保留原话（如"还可以"），confidence>=0.85
+7. 如果用户消息里没有任何健康相关信息，返回空的extractions数组
+8. is_aha_moment只有在AI回复中包含跨症状关联洞察时才为true
+9. should_checkin：如果今天还没有做过身体check-in，且对话进行到自然可以问一句的时候，设为true
+10. checkin_dimensions：基于当前周期阶段选择最相关的2个维度：
    - 月经期：['痛经程度', '出血量']
    - 卵泡期：['能量', '心情']
    - 排卵期：['能量', '身体感觉']
@@ -646,6 +648,11 @@ export async function runChatPipelineFromCanonical(ctx: RunChatPipelineContext):
       ? clientHints.checkin_dimensions
       : [];
     const bodyCheckinDone = Boolean(clientHints.body_checkin_done_today);
+    const logDate =
+      typeof clientHints.client_local_date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(clientHints.client_local_date)
+        ? clientHints.client_local_date
+        : todayIso;
 
     const systemPrompt = buildSystemPrompt({
       profile: profileResult.data,
@@ -743,11 +750,13 @@ export async function runChatPipelineFromCanonical(ctx: RunChatPipelineContext):
     }
 
     for (const extraction of structured.extractions) {
-      if (extraction.confidence >= 0.8 && !extraction.needs_clarification) {
+      const subjective = ["mood", "energy", "sleep", "diet", "activity"].includes(extraction.category);
+      const minConfidence = subjective ? 0.6 : 0.8;
+      if (extraction.confidence >= minConfidence && !extraction.needs_clarification) {
         const logType = mapExtractionCategoryToLogType(extraction.category);
         const { error: symErr } = await admin.from("symptom_logs").insert({
           user_id: user.id,
-          logged_on: todayIso,
+          logged_on: logDate,
           log_type: logType,
           symptom: extraction.value,
           severity: extraction.severity,
@@ -758,6 +767,15 @@ export async function runChatPipelineFromCanonical(ctx: RunChatPipelineContext):
           console.warn("symptom_logs ai_extracted insert:", symErr.message);
         }
       }
+    }
+
+    try {
+      await computeAndUpsertDailyDimensions(admin, user.id, logDate, {
+        force: true,
+        anthropicKey,
+      });
+    } catch (e) {
+      console.warn("Tide Star recalc after chat:", e);
     }
 
     const pending_clarifications = structured.extractions

@@ -5,6 +5,9 @@
   "scripts": {
     "postinstall": "patch-package",
     "start": "expo start",
+    "dev:start": "expo start --dev-client",
+    "dev:ios": "expo run:ios --device",
+    "dev:ios:sim": "expo run:ios",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
@@ -17,10 +20,12 @@
     "eas:whoami": "npx eas-cli@latest whoami",
     "eas:init": "npx eas-cli@latest init",
     "eas:build:ios:preview": "npx eas-cli@latest build --platform ios --profile preview",
+    "eas:build:ios:development": "npx eas-cli@latest build --platform ios --profile development",
     "eas:build:ios:production": "npx eas-cli@latest build --platform ios --profile production",
     "eas:build:cloud:ios": "npx eas-cli@latest build --platform ios --profile production",
     "eas:build:cloud:android": "npx eas-cli@latest build --platform android --profile production",
-    "eas:update:production": "npx eas-cli@latest update --channel production",
+    "eas:env:push:production": "npx eas-cli@latest env:push --environment production --path .env",
+    "eas:build:tf": "npx eas-cli@latest build --platform ios --profile production --auto-submit",
     "deploy:cloud": "npm run deploy:chat && npm run deploy:weekly-insight && npm run deploy:health-first-aha && npm run deploy:health-sync-storybook"
   },
   "dependencies": {

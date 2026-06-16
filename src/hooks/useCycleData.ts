@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { calendarDaysSincePeriodStart, parsePeriodStartDate } from "../lib/cycleHints";
+import {
+  localTodayIso,
+  parsePeriodStartDate,
+  resolveCurrentCycleState,
+  type CyclePhase,
+} from "../lib/cycleHints";
 import { supabase } from "../lib/supabase";
-
-type CyclePhase = "menstrual" | "follicular" | "ovulation" | "luteal";
 
 interface CycleLogRow {
   id: string;
@@ -27,23 +30,20 @@ interface UseCycleDataReturn {
   currentPhase: CyclePhase;
   nextPeriodDate: Date | null;
   typicalCycleLengthDays: number;
+  typicalPeriodLengthDays: number;
   refresh: () => Promise<void>;
-}
-
-function calculatePhase(cycleDay: number): CyclePhase {
-  if (cycleDay <= 5) return "menstrual";
-  if (cycleDay <= 13) return "follicular";
-  if (cycleDay <= 16) return "ovulation";
-  return "luteal";
 }
 
 export function useCycleData(): UseCycleDataReturn {
   const [cycleLogs, setCycleLogs] = useState<CycleLogRow[]>([]);
   const [typicalCycleLengthDays, setTypicalCycleLengthDays] = useState(28);
+  const [typicalPeriodLengthDays, setTypicalPeriodLengthDays] = useState(5);
+  const [todayKey, setTodayKey] = useState(() => localTodayIso());
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    setTodayKey(localTodayIso());
     setIsLoading(true);
     setError(null);
     try {
@@ -56,7 +56,11 @@ export function useCycleData(): UseCycleDataReturn {
       }
 
       const [{ data: hpRow }, { data, error: fetchError }] = await Promise.all([
-        supabase.from("hormone_profiles").select("typical_cycle_length_days").eq("user_id", userId).maybeSingle(),
+        supabase
+          .from("hormone_profiles")
+          .select("typical_cycle_length_days, typical_period_length_days")
+          .eq("user_id", userId)
+          .maybeSingle(),
         supabase
           .from("cycle_logs")
           .select("*")
@@ -69,11 +73,14 @@ export function useCycleData(): UseCycleDataReturn {
         throw new Error(fetchError.message);
       }
 
-      const t =
-        hpRow && typeof (hpRow as { typical_cycle_length_days?: number | null }).typical_cycle_length_days === "number"
-          ? (hpRow as { typical_cycle_length_days: number }).typical_cycle_length_days
-          : null;
+      const hp = hpRow as {
+        typical_cycle_length_days?: number | null;
+        typical_period_length_days?: number | null;
+      } | null;
+      const t = typeof hp?.typical_cycle_length_days === "number" ? hp.typical_cycle_length_days : null;
+      const p = typeof hp?.typical_period_length_days === "number" ? hp.typical_period_length_days : null;
       setTypicalCycleLengthDays(t != null && t > 0 ? t : 28);
+      setTypicalPeriodLengthDays(p != null && p > 0 ? p : 5);
 
       setCycleLogs((data as CycleLogRow[] | null) ?? []);
     } catch (e) {
@@ -87,25 +94,30 @@ export function useCycleData(): UseCycleDataReturn {
     refresh();
   }, [refresh]);
 
-  const currentCycleDay = useMemo(() => {
-    const log = latestPeriodStartLog(cycleLogs);
-    const ps = log?.period_start?.trim();
-    if (!ps) return 1;
-    return calendarDaysSincePeriodStart(ps);
-  }, [cycleLogs]);
-
-  const currentPhase = useMemo(() => calculatePhase(currentCycleDay), [currentCycleDay]);
-
-  const nextPeriodDate = useMemo(() => {
+  const resolvedCycle = useMemo(() => {
     const log = latestPeriodStartLog(cycleLogs);
     const ps = log?.period_start?.trim();
     if (!ps) return null;
-    const start = parsePeriodStartDate(ps);
+    return resolveCurrentCycleState({
+      loggedPeriodStartIso: ps,
+      typicalCycleLengthDays,
+      typicalPeriodLengthDays,
+      todayIso: todayKey,
+    });
+  }, [cycleLogs, typicalCycleLengthDays, typicalPeriodLengthDays, todayKey]);
+
+  const currentCycleDay = resolvedCycle?.cycleDay ?? 1;
+  const currentPhase = resolvedCycle?.phase ?? "menstrual";
+
+  const nextPeriodDate = useMemo(() => {
+    const effectiveStart = resolvedCycle?.effectivePeriodStartIso;
+    if (!effectiveStart) return null;
+    const start = parsePeriodStartDate(effectiveStart);
     if (!start) return null;
     const next = new Date(start);
     next.setDate(next.getDate() + typicalCycleLengthDays);
     return next;
-  }, [cycleLogs, typicalCycleLengthDays]);
+  }, [resolvedCycle, typicalCycleLengthDays]);
 
   return {
     cycleLogs,
@@ -115,6 +127,7 @@ export function useCycleData(): UseCycleDataReturn {
     currentPhase,
     nextPeriodDate,
     typicalCycleLengthDays,
+    typicalPeriodLengthDays,
     refresh,
   };
 }

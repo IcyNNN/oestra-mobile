@@ -1,15 +1,27 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { TaskHintIOS } from "expo-speech-recognition";
 import { Mic } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Platform, Pressable, Text, TextInput, View, type TextInputProps } from "react-native";
 import type { EventSubscription } from "react-native";
 
-import { getDefaultSpeechRecognitionLang } from "../../utils/speechLocale";
+import { useTranslation } from "../../i18n";
+import {
+  getSpeechRecognitionLang,
+  type SpeechMode,
+  speechTagForMode,
+} from "../../utils/speechLocale";
+
+const SPEECH_MODE_KEY = "oestra-speech-mode";
 
 interface VoiceTextInputProps extends TextInputProps {
   showVoiceButton?: boolean;
-  /** BCP-47 locale e.g. zh-CN, en-US. Omitted = follow system locale. */
+  /** BCP-47 locale e.g. zh-CN, en-US. Overrides mode toggle when set. */
   speechLang?: string;
+  /** Show 中 / EN toggle beside the mic. Default true. */
+  bilingualSpeech?: boolean;
+  /** Flat row for embedding inside ChatInput (no extra border wrapper). */
+  variant?: "default" | "embedded";
 }
 
 type ExpoSpeechPkg = {
@@ -29,7 +41,6 @@ type ExpoSpeechPkg = {
 
 function tryLoadExpoSpeech(): ExpoSpeechPkg | null {
   try {
-    // Do not import at file top: Expo Go has no native module; require() is deferred until user taps mic.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require("expo-speech-recognition") as ExpoSpeechPkg;
   } catch {
@@ -39,18 +50,40 @@ function tryLoadExpoSpeech(): ExpoSpeechPkg | null {
 
 export function VoiceTextInput({
   showVoiceButton = true,
+  bilingualSpeech = true,
+  variant = "default",
   className = "",
   speechLang: speechLangProp,
   value,
   onChangeText,
   ...props
 }: VoiceTextInputProps) {
-  const speechLang = speechLangProp ?? getDefaultSpeechRecognitionLang();
+  const { t, locale } = useTranslation();
+  const [speechMode, setSpeechMode] = useState<SpeechMode>(locale === "en" ? "en" : "zh");
+  const speechLang =
+    speechLangProp ?? (bilingualSpeech ? speechTagForMode(speechMode) : getSpeechRecognitionLang(locale));
+
   const [listening, setListening] = useState(false);
   const baseRef = useRef("");
   const listeningRef = useRef(false);
   const subsRef = useRef<EventSubscription[]>([]);
   const speechPkgRef = useRef<ExpoSpeechPkg | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      const stored = await AsyncStorage.getItem(SPEECH_MODE_KEY);
+      if (stored === "zh" || stored === "en") {
+        setSpeechMode(stored);
+      } else {
+        setSpeechMode(locale === "en" ? "en" : "zh");
+      }
+    })();
+  }, [locale]);
+
+  const selectSpeechMode = useCallback(async (mode: SpeechMode) => {
+    setSpeechMode(mode);
+    await AsyncStorage.setItem(SPEECH_MODE_KEY, mode);
+  }, []);
 
   const clearSubscriptions = useCallback(() => {
     subsRef.current.forEach((s) => s.remove());
@@ -74,10 +107,7 @@ export function VoiceTextInput({
   const handlePressIn = useCallback(async () => {
     const pkg = tryLoadExpoSpeech();
     if (!pkg) {
-      Alert.alert(
-        "语音预览",
-        "当前环境（如 Expo Go）没有内置「按住说话」所需的语音识别原生模块。\n\n你可以先点击输入框，用系统键盘上的麦克风进行听写；或在本机执行 npx expo run:ios / npx expo run:android 安装 Development Build 后再试。",
-      );
+      Alert.alert(t("voice.previewTitle"), t("voice.previewBody"));
       return;
     }
 
@@ -97,7 +127,7 @@ export function VoiceTextInput({
       listeningRef.current = false;
       setListening(false);
       if (event.error === "aborted") return;
-      Alert.alert("语音识别", event.message || event.error || "暂时无法识别，请改用键盘。");
+      Alert.alert(t("voice.errorTitle"), event.message || event.error || t("voice.errorFallback"));
     };
 
     const onEnd = () => {
@@ -116,7 +146,7 @@ export function VoiceTextInput({
       const perm = await mod.requestPermissionsAsync();
       if (!perm.granted) {
         clearSubscriptions();
-        Alert.alert("需要权限", "请在系统设置中开启麦克风与语音识别权限。");
+        Alert.alert(t("voice.permissionTitle"), t("voice.permissionBody"));
         return;
       }
       baseRef.current = typeof value === "string" ? value : "";
@@ -126,7 +156,6 @@ export function VoiceTextInput({
         lang: speechLang,
         interimResults: true,
         continuous: true,
-        // iOS：用「听写」任务提示 + 标点，中文识别效果通常明显好于默认 unspecified
         ...(Platform.OS === "ios"
           ? { iosTaskHint: TaskHintIOS.dictation, addsPunctuation: true }
           : {}),
@@ -136,9 +165,9 @@ export function VoiceTextInput({
       listeningRef.current = false;
       setListening(false);
       const message = e instanceof Error ? e.message : String(e);
-      Alert.alert("语音不可用", message);
+      Alert.alert(t("voice.unavailableTitle"), message);
     }
-  }, [clearSubscriptions, onChangeText, speechLang, value]);
+  }, [clearSubscriptions, onChangeText, speechLang, t, value]);
 
   const handlePressOut = useCallback(() => {
     const pkg = speechPkgRef.current ?? tryLoadExpoSpeech();
@@ -152,30 +181,84 @@ export function VoiceTextInput({
     }
   }, [clearSubscriptions]);
 
-  return (
-    <View
-      className={`flex-row items-center rounded-2xl border border-oestra-mist bg-white px-4 py-3 ${className}`}
-    >
-      <TextInput
-        {...props}
-        value={value}
-        onChangeText={onChangeText}
-        placeholderTextColor={props.placeholderTextColor ?? "#6B6770"}
-        className="flex-1 font-sans text-base text-oestra-text"
-      />
-      {showVoiceButton ? (
+  const langToggle =
+    showVoiceButton && bilingualSpeech && !speechLangProp ? (
+      <View className="ml-1 flex-row overflow-hidden rounded-full border border-oestra-mist">
         <Pressable
-          accessibilityLabel="按住说话"
-          accessibilityHint="按住开始语音识别，松手结束"
-          onPressIn={handlePressIn}
-          onPressOut={handlePressOut}
-          className={`ml-3 h-9 w-9 items-center justify-center rounded-full ${listening ? "bg-oestra-blush" : "bg-oestra-mist"}`}
+          onPress={() => void selectSpeechMode("zh")}
+          className={`px-2 py-1 ${speechMode === "zh" ? "bg-oestra-purple" : "bg-white"}`}
+          accessibilityLabel={t("voice.speechLabelZh")}
         >
-          <Mic size={15} color={listening ? "#FFFFFF" : "#3D2B4E"} />
+          <Text
+            className={`font-sans text-[10px] ${speechMode === "zh" ? "text-white" : "text-oestra-text"}`}
+          >
+            {t("voice.speechZh")}
+          </Text>
         </Pressable>
-      ) : null}
-      {listening ? (
-        <Text className="ml-2 font-sans text-[10px] text-oestra-blush">聆听中…</Text>
+        <Pressable
+          onPress={() => void selectSpeechMode("en")}
+          className={`px-2 py-1 ${speechMode === "en" ? "bg-oestra-purple" : "bg-white"}`}
+          accessibilityLabel={t("voice.speechLabelEn")}
+        >
+          <Text
+            className={`font-sans text-[10px] ${speechMode === "en" ? "text-white" : "text-oestra-text"}`}
+          >
+            {t("voice.speechEn")}
+          </Text>
+        </Pressable>
+      </View>
+    ) : null;
+
+  const micButton = showVoiceButton ? (
+    <Pressable
+      accessibilityLabel={t("voice.holdToSpeak")}
+      accessibilityHint={t("voice.holdToSpeakHint")}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      className={`ml-1 h-9 w-9 items-center justify-center rounded-full ${listening ? "bg-oestra-blush" : "bg-oestra-mist"}`}
+    >
+      <Mic size={15} color={listening ? "#FFFFFF" : "#3D2B4E"} />
+    </Pressable>
+  ) : null;
+
+  if (variant === "embedded") {
+    return (
+      <View className={`min-h-[40px] flex-1 flex-row items-end ${className}`}>
+        <TextInput
+          {...props}
+          value={value}
+          onChangeText={onChangeText}
+          placeholderTextColor={props.placeholderTextColor ?? "#6B6770"}
+          className="max-h-28 min-h-[36px] flex-1 py-2 font-sans text-base text-oestra-text"
+        />
+        {langToggle}
+        {micButton}
+      </View>
+    );
+  }
+
+  return (
+    <View>
+      <View
+        className={`flex-row items-center rounded-2xl border border-oestra-mist bg-white px-4 py-3 ${className}`}
+      >
+        <TextInput
+          {...props}
+          value={value}
+          onChangeText={onChangeText}
+          placeholderTextColor={props.placeholderTextColor ?? "#6B6770"}
+          className="flex-1 font-sans text-base text-oestra-text"
+        />
+        {langToggle}
+        {micButton}
+        {listening ? (
+          <Text className="ml-2 font-sans text-[10px] text-oestra-blush">{t("voice.listening")}</Text>
+        ) : null}
+      </View>
+      {showVoiceButton && bilingualSpeech && !speechLangProp ? (
+        <Text className="mt-1 font-sans text-[10px] text-oestra-text-light">
+          {speechMode === "en" ? t("voice.speechLabelEn") : t("voice.speechLabelZh")}
+        </Text>
       ) : null}
     </View>
   );

@@ -168,13 +168,17 @@ export function scoreMood(
   let subjective: number | null = null;
   if (moodLabel) {
     const m = moodLabel.toLowerCase();
-    if (/开心|平静|充实|happy|calm|good/i.test(m)) subjective = 4.5;
-    else if (/烦躁|焦虑|低落|累|irrit|anx|low|sad/i.test(m)) subjective = 2;
+    if (/开心|高兴|愉快|满足|happy|joy|great|wonderful/i.test(m)) subjective = 4.5;
+    else if (/平静|平和|安定|calm|peaceful|relaxed/i.test(m)) subjective = 4.2;
+    else if (/还可以|还行|不错|还好|挺好|略好|偏好|fair|okay|ok|decent|fine/i.test(m)) subjective = 3.8;
+    else if (/一般|普通|马马虎虎|so-so|meh|neutral/i.test(m)) subjective = 3.2;
+    else if (/烦躁|焦虑|低落|累|沮丧|郁闷|irrit|anx|low|sad|down|bad|tired/i.test(m)) subjective = 2.2;
+    else if (/很差|糟糕|绝望|terrible|awful|depressed|miserable/i.test(m)) subjective = 1.8;
     else subjective = 3;
   }
   if (energyLevel != null) {
     const e = Math.min(5, Math.max(1, energyLevel));
-    subjective = subjective == null ? e : subjective * 0.6 + e * 0.4;
+    subjective = subjective == null ? e : subjective * 0.65 + e * 0.35;
   }
 
   let hrvInferred: number | null = null;
@@ -189,7 +193,9 @@ export function scoreMood(
   }
   let final: number;
   if (subjective != null && hrvInferred != null) {
-    final = clamp(subjective * 0.7 + hrvInferred * 0.3);
+    // Chat / subjective mood should dominate when the user actually said how they feel.
+    const subjectiveWeight = moodLabel ? 0.85 : 0.7;
+    final = clamp(subjective * subjectiveWeight + hrvInferred * (1 - subjectiveWeight));
   } else {
     final = clamp(subjective ?? hrvInferred!);
   }
@@ -203,7 +209,7 @@ export function scoreMood(
       subjective_score: subjective,
       hrv_inferred_score: hrvInferred,
       final,
-      data_source: subjective != null ? "ai_extracted+healthkit" : "healthkit",
+      data_source: moodLabel ? "ai_extracted+healthkit" : subjective != null ? "ai_extracted+healthkit" : "healthkit",
     },
   };
 }

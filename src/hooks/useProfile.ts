@@ -46,7 +46,7 @@ export function useProfile(): UseProfileReturn {
       // Difference from Next.js SSR fetch: profile is loaded client-side in RN hook and cached in state.
       const [{ data: profileData, error: profileError }, { data: hormoneData, error: hormoneError }] =
         await Promise.all([
-          supabase.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
+          supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
           supabase.from("hormone_profiles").select("*").eq("user_id", userId).maybeSingle(),
         ]);
 
@@ -78,7 +78,7 @@ export function useProfile(): UseProfileReturn {
         throw new Error("请先登录。");
       }
 
-      const payload = { ...values, user_id: userId };
+      const payload = { ...values, id: userId };
       const { error: upsertError } = await supabase.from("profiles").upsert(payload);
       if (upsertError) {
         throw new Error(upsertError.message);

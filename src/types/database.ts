@@ -634,6 +634,7 @@ export interface DailyDimensions {
   daily_insight: string | null;
   star_description: string | null;
   cross_dimension_insight: string | null;
+  lucky_note: string | null;
   cycle_day: number | null;
   cycle_phase: CyclePhase | string | null;
   generated_at: string;

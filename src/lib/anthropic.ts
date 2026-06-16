@@ -2,11 +2,29 @@ import { supabase } from "./supabase";
 
 import type { ChatAttachmentRef } from "../types/chatAttachment";
 
+/** Optional hints from the previous turn (追问 / check-in). */
+export interface ChatClientHints {
+  pending_clarifications?: PendingClarification[];
+  checkin_dimensions?: string[];
+  body_checkin_done_today?: boolean;
+  /** User's local calendar date (YYYY-MM-DD) for symptom_logs + Tide Star alignment */
+  client_local_date?: string;
+}
+
+export interface PendingClarification {
+  category: string;
+  value: string;
+  question: string | null;
+}
+
 /** Edge Function `chat` JSON response */
 export interface ChatEdgeResponse {
   session_id: string;
   reply: string;
   metadata: Record<string, unknown> | null;
+  pending_clarifications?: PendingClarification[];
+  should_checkin?: boolean;
+  checkin_dimensions?: string[];
 }
 
 /** Parse JSON body from Supabase FunctionsHttpError (non-2xx). */
@@ -39,13 +57,15 @@ async function readInvokeErrorDetail(error: unknown): Promise<string> {
 async function invokeChatOnce(
   trimmed: string,
   sessionId: string | null | undefined,
-  attachments?: ChatAttachmentRef[],
+  attachments?: ChatAttachmentRef[] | undefined,
+  clientHints?: ChatClientHints,
 ): Promise<{ data: ChatEdgeResponse | null; error: unknown }> {
   return supabase.functions.invoke<ChatEdgeResponse>("chat", {
     body: {
       session_id: sessionId ?? undefined,
       message: trimmed,
       attachments: attachments?.length ? attachments : undefined,
+      client_hints: clientHints && Object.keys(clientHints).length > 0 ? clientHints : undefined,
     },
   });
 }
@@ -57,13 +77,14 @@ export async function sendChatMessage(
   message: string,
   sessionId?: string | null,
   attachments?: ChatAttachmentRef[],
+  clientHints?: ChatClientHints,
 ): Promise<ChatEdgeResponse> {
   const trimmed = message.trim();
   if (!trimmed && (!attachments || attachments.length === 0)) {
     throw new Error("请输入文字或添加附件。");
   }
 
-  let { data, error } = await invokeChatOnce(trimmed, sessionId, attachments);
+  let { data, error } = await invokeChatOnce(trimmed, sessionId, attachments, clientHints);
 
   // Stale or foreign session_id → 403; retry once without session so server creates a new chat_sessions row.
   if (error) {
@@ -73,8 +94,9 @@ export async function sendChatMessage(
       (detail.includes("Invalid session_id") || detail.includes("session_id for this user"));
 
     if (shouldRetryFresh) {
-      ({ data, error } = await invokeChatOnce(trimmed, null, attachments));
+      ({ data, error } = await invokeChatOnce(trimmed, null, attachments, clientHints));
     }
+  }
 
   if (error) {
     let finalDetail = await readInvokeErrorDetail(error);
@@ -87,7 +109,6 @@ export async function sendChatMessage(
         " 请在项目根目录执行：supabase login && supabase link --project-ref <你的项目ID> && supabase functions deploy chat，并在 Dashboard → Edge Functions 中确认已有 chat。";
     }
     throw new Error(finalDetail);
-  }
   }
 
   if (!data?.reply || typeof data.reply !== "string") {
@@ -102,5 +123,8 @@ export async function sendChatMessage(
     session_id: data.session_id,
     reply: data.reply,
     metadata: data.metadata ?? null,
+    pending_clarifications: data.pending_clarifications,
+    should_checkin: data.should_checkin,
+    checkin_dimensions: data.checkin_dimensions,
   };
 }

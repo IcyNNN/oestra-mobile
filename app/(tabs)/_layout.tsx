@@ -1,5 +1,5 @@
 import { Tabs } from "expo-router";
-import { MessageCircle, Sparkles, User } from "lucide-react-native";
+import { MessageCircle, Sparkles, User, Waves } from "lucide-react-native";
 
 import { useTranslation } from "../../src/i18n";
 
@@ -41,13 +41,19 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="journey"
+        options={{
+          title: t("tabs.journey"),
+          tabBarIcon: ({ color, size }) => <Waves color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
         name="profile"
         options={{
           title: t("tabs.profile"),
           tabBarIcon: ({ color, size }) => <User color={color} size={size} />,
         }}
       />
-      <Tabs.Screen name="journey" options={{ href: null }} />
     </Tabs>
   );
 }

@@ -7,32 +7,40 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ChatBubble } from "../../src/components/chat/ChatBubble";
 import { ChatInput } from "../../src/components/chat/ChatInput";
 import { useChat } from "../../src/hooks/useChat";
+import { useTranslation } from "../../src/i18n";
 
 export default function ChatScreen() {
-  const { messages, isLoading, error, sendMessage } = useChat();
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const { messages, isLoading, error, sendMessage, uploadProgress } = useChat();
 
   const hasMessages = useMemo(() => messages.length > 0, [messages.length]);
 
   return (
     <KeyboardAvoidingView
-      className="flex-1 bg-oestra-cream"
+      style={{ flex: 1, backgroundColor: "#FAF7F2" }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 64 : 0}
+      keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 8 : 0}
     >
       <View className="border-b border-oestra-mist px-6 pb-4 pt-14">
-        <Text className="font-serif-medium text-3xl text-oestra-purple">对话</Text>
+        <Text className="font-serif-medium text-3xl text-oestra-purple">{t("chat.title")}</Text>
       </View>
 
-      <ScrollView className="flex-1 px-4 py-4" contentContainerStyle={{ paddingBottom: 18 }}>
+      <ScrollView
+        style={{ flex: 1 }}
+        className="px-4 py-4"
+        contentContainerStyle={{ paddingBottom: 18 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+      >
         {!hasMessages ? (
           <View className="mt-8 rounded-3xl bg-white p-6">
-            <Text className="font-sans text-base leading-7 text-oestra-text">
-              嗨，我在这里。今天想聊聊什么？
-            </Text>
+            <Text className="font-sans text-base leading-7 text-oestra-text">{t("chat.empty")}</Text>
           </View>
         ) : null}
 
@@ -58,7 +66,7 @@ export default function ChatScreen() {
         {error ? <Text className="mt-2 font-sans text-sm text-oestra-blush">{error}</Text> : null}
       </ScrollView>
 
-      <ChatInput loading={isLoading} onSend={sendMessage} />
+      <ChatInput loading={isLoading} uploadProgress={uploadProgress} onSend={sendMessage} />
     </KeyboardAvoidingView>
   );
 }

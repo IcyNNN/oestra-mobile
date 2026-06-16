@@ -11,8 +11,10 @@ import {
 } from "react-native";
 
 import { DEV_TEST_EMAIL, DEV_TEST_PASSWORD } from "../../src/constants/devAuth";
-import { supabase } from "../../src/lib/supabase";
+import { SupabaseConfigBanner } from "../../src/components/auth/SupabaseConfigBanner";
+import { formatAuthErrorMessage, isSupabaseConfigured, supabase } from "../../src/lib/supabase";
 import { syncUserProfileEmail } from "../../src/lib/profileSync";
+import { useTranslation } from "../../src/i18n";
 
 async function hasCompletedOnboarding(userId: string) {
   const { data, error } = await supabase
@@ -42,6 +44,7 @@ function resolveDevCredentials(rawEmail: string, rawPassword: string) {
 }
 
 export default function LoginScreen() {
+  const { t } = useTranslation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +68,12 @@ export default function LoginScreen() {
     );
 
     if (!resolvedEmail || !resolvedPassword) {
-      setError("请输入邮箱和密码。");
+      setError(t("auth.emailPasswordRequired"));
+      return;
+    }
+
+    if (!isSupabaseConfigured()) {
+      setError(t("auth.supabaseNotConfigured"));
       return;
     }
 
@@ -82,8 +90,7 @@ export default function LoginScreen() {
 
       await completeLogin(data.user?.id, data.user?.email ?? null);
     } catch (e) {
-      const message = e instanceof Error ? e.message : "登录失败，请稍后重试。";
-      setError(message);
+      setError(formatAuthErrorMessage(e, "登录失败，请稍后重试。"));
     } finally {
       setLoading(false);
     }
@@ -111,6 +118,7 @@ export default function LoginScreen() {
         </View>
 
         <View className="mt-20 gap-4">
+          <SupabaseConfigBanner />
           <TextInput
             value={email}
             onChangeText={setEmail}

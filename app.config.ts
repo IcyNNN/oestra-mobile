@@ -113,17 +113,49 @@ export default (): ExpoConfig => {
     ...(skipHealthNative ? [] : healthPlugins),
     ...tailPlugins,
     ...(skipHealthNative ? [] : reactNativeHealthPlugin),
+    ...(skipHealthNative ? [] : ["./plugins/stripHealthKitAccess"]),
   ];
+
+  const presetExtra = (baseConfig.expo.extra ?? {}) as Record<string, unknown>;
+  // Supabase config precedence at *build* time (EAS / prebuild / Metro):
+  //   1. process.env — EAS project secrets / CI env (wins if set)
+  //   2. project root .env — local dev only (.env is not uploaded to EAS by default)
+  //   3. app.json extra — committed placeholders; override via .env or EAS for real values
+  const supabaseUrl =
+    getEnvValue("EXPO_PUBLIC_SUPABASE_URL") || String(presetExtra.EXPO_PUBLIC_SUPABASE_URL ?? "");
+  const supabaseAnonRaw =
+    getEnvValue("EXPO_PUBLIC_SUPABASE_ANON_KEY") || String(presetExtra.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? "");
+  const supabaseAnon = /YOUR_SUPABASE_ANON_KEY/i.test(supabaseAnonRaw) ? "" : supabaseAnonRaw;
+
+  const supabaseLooksPlaceholder =
+    !supabaseUrl ||
+    !supabaseAnon ||
+    /YOUR_PROJECT_REF/i.test(supabaseUrl) ||
+    /YOUR_SUPABASE_ANON_KEY/i.test(supabaseAnon) ||
+    /example\.supabase\.co/i.test(supabaseUrl);
+  if (supabaseLooksPlaceholder) {
+    console.warn(
+      "[Oestra] Supabase URL/anon key missing or still placeholder at build time. " +
+        "Local: fill .env. EAS/TestFlight: set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY as project secrets, then rebuild.",
+    );
+  }
+  const skipHealthFlag =
+    skipHealthNative ? "1" : String(presetExtra.EXPO_PUBLIC_SKIP_HEALTH_NATIVE ?? "0");
 
   return {
     ...baseConfig.expo,
     ios,
     plugins,
+    // runtimeVersion / updates.url 以 app.json 为准（EAS 云端包 + OTA）；勿在此覆盖 policy
     extra: {
-      ...(baseConfig.expo.extra ?? {}),
-      EXPO_PUBLIC_SUPABASE_URL: getEnvValue("EXPO_PUBLIC_SUPABASE_URL"),
-      EXPO_PUBLIC_SUPABASE_ANON_KEY: getEnvValue("EXPO_PUBLIC_SUPABASE_ANON_KEY"),
-      EXPO_PUBLIC_SKIP_HEALTH_NATIVE: skipHealthNative ? "1" : "0",
+      ...presetExtra,
+      EXPO_PUBLIC_SUPABASE_URL: supabaseUrl,
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: supabaseAnon,
+      EXPO_PUBLIC_SKIP_HEALTH_NATIVE: skipHealthFlag,
+      // EAS / `eas init` 写入 app.json 的 `extra.eas.projectId`；显式保留，避免部分 CLI 路径解析不到
+      ...(typeof presetExtra.eas === "object" && presetExtra.eas !== null
+        ? { eas: presetExtra.eas as ExpoConfig["extra"] extends { eas?: infer E } ? E : Record<string, unknown> }
+        : {}),
     },
   };
 };

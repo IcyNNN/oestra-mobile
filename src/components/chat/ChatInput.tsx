@@ -2,15 +2,18 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { Paperclip, Send, X } from "lucide-react-native";
 import { useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { VoiceTextInput } from "../ui/VoiceTextInput";
+import { useTranslation } from "../../i18n";
+import { displayFileNameFromUri } from "../../lib/fileNames";
+import { ChatSpeechAccessory } from "./ChatSpeechAccessory";
 
-import type { PendingAttachment } from "../../types/chatAttachment";
+import type { ChatUploadProgressUi, PendingAttachment } from "../../types/chatAttachment";
 
 interface ChatInputProps {
   onSend: (text: string, pending: PendingAttachment[]) => Promise<void> | void;
   loading?: boolean;
+  uploadProgress?: ChatUploadProgressUi | null;
   placeholder?: string;
 }
 
@@ -19,8 +22,11 @@ const MAX_ATTACHMENTS = 5;
 export function ChatInput({
   onSend,
   loading = false,
-  placeholder = "说点什么或添加附件…",
+  uploadProgress = null,
+  placeholder,
 }: ChatInputProps) {
+  const { t, locale } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("chat.placeholder");
   const [value, setValue] = useState("");
   const [pending, setPending] = useState<PendingAttachment[]>([]);
 
@@ -35,17 +41,17 @@ export function ChatInput({
 
   const pickImage = async () => {
     if (pending.length >= MAX_ATTACHMENTS) {
-      Alert.alert("数量上限", `最多同时 ${MAX_ATTACHMENTS} 个附件。`);
+      Alert.alert(t("chat.attachmentLimit"), t("chat.attachmentLimitBody", { max: MAX_ATTACHMENTS }));
       return;
     }
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("需要相册权限", "请在系统设置中允许 Oestra 访问照片。");
+      Alert.alert(t("chat.photoPermission"), t("chat.photoPermissionBody"));
       return;
     }
     const r = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
-      quality: 0.85,
+      quality: 0.72,
     });
     if (r.canceled || !r.assets?.[0]) return;
     const a = r.assets[0];
@@ -53,7 +59,7 @@ export function ChatInput({
       ...p,
       {
         uri: a.uri,
-        file_name: a.fileName ?? "image.jpg",
+        file_name: displayFileNameFromUri(a.fileName, a.uri, "image.jpg"),
         mime_type: a.mimeType ?? "image/jpeg",
         kind: "image",
       },
@@ -62,7 +68,7 @@ export function ChatInput({
 
   const pickFile = async () => {
     if (pending.length >= MAX_ATTACHMENTS) {
-      Alert.alert("数量上限", `最多同时 ${MAX_ATTACHMENTS} 个附件。`);
+      Alert.alert(t("chat.attachmentLimit"), t("chat.attachmentLimitBody", { max: MAX_ATTACHMENTS }));
       return;
     }
     const r = await DocumentPicker.getDocumentAsync({ multiple: false, copyToCacheDirectory: true });
@@ -72,67 +78,192 @@ export function ChatInput({
       ...p,
       {
         uri: a.uri,
-        file_name: a.name,
+        file_name: displayFileNameFromUri(a.name, a.uri, t("chat.defaultFileName")),
         mime_type: a.mimeType ?? "application/octet-stream",
         kind: "file",
       },
     ]);
   };
 
+  const canSend = (value.trim().length > 0 || pending.length > 0) && !loading;
+
   return (
-    <View className="border-t border-oestra-mist bg-oestra-cream px-4 py-3">
-      {pending.length > 0 ? (
-        <ScrollView horizontal className="mb-2" showsHorizontalScrollIndicator={false}>
-          {pending.map((item, idx) => (
+    <View style={styles.root}>
+      {uploadProgress ? (
+        <View style={styles.progressWrap}>
+          <Text style={styles.progressLabel} numberOfLines={2}>
+            {uploadProgress.label}
+          </Text>
+          <View style={styles.progressTrack}>
             <View
-              key={`${item.uri}-${idx}`}
-              className="mr-2 flex-row items-center rounded-full border border-oestra-mist bg-white px-3 py-1"
-            >
-              <Text className="max-w-[140px] font-sans text-xs text-oestra-text" numberOfLines={1}>
-                {item.kind === "image" ? "图片" : "文件"} · {item.file_name}
+              style={[
+                styles.progressFill,
+                { width: `${Math.round(Math.min(1, Math.max(0, uploadProgress.fraction)) * 100)}%` },
+              ]}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {pending.length > 0 ? (
+        <ScrollView horizontal style={styles.pendingScroll} showsHorizontalScrollIndicator={false}>
+          {pending.map((item, idx) => (
+            <View key={`${item.uri}-${idx}`} style={styles.pendingChip}>
+              <Text style={styles.pendingText} numberOfLines={1}>
+                {item.kind === "image" ? t("chat.image") : t("chat.file")} · {item.file_name}
               </Text>
-              <Pressable
-                hitSlop={8}
-                onPress={() => setPending((p) => p.filter((_, i) => i !== idx))}
-                className="ml-1"
-              >
+              <Pressable hitSlop={8} onPress={() => setPending((p) => p.filter((_, i) => i !== idx))}>
                 <X size={14} color="#6B5A7A" />
               </Pressable>
             </View>
           ))}
         </ScrollView>
       ) : null}
-      <View className="flex-row items-center rounded-2xl border border-oestra-mist bg-white px-3 py-2">
-        <Pressable
-          onPress={() => {
-            Alert.alert("添加附件", "", [
-              { text: "相册图片", onPress: () => void pickImage() },
-              { text: "文件（CSV / PDF / 文本等）", onPress: () => void pickFile() },
-              { text: "取消", style: "cancel" },
-            ]);
-          }}
-          disabled={loading}
-          className="mr-1 p-2"
-          accessibilityLabel="添加附件"
-        >
-          <Paperclip size={20} color="#3D2B4E" />
-        </Pressable>
-        <VoiceTextInput
+
+      <View style={styles.composer}>
+        <Text style={styles.fieldLabel}>{locale === "en" ? "Type a message" : "输入消息"}</Text>
+        <TextInput
           value={value}
           onChangeText={setValue}
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
+          placeholderTextColor="#6B6770"
           multiline
           editable={!loading}
-          className="max-h-28 flex-1 border-0 bg-transparent px-0 py-0"
+          scrollEnabled
+          textAlignVertical="top"
+          style={styles.textInput}
+          accessibilityLabel={resolvedPlaceholder}
         />
-        <Pressable
-          onPress={() => void handleSend()}
-          disabled={(!value.trim() && pending.length === 0) || loading}
-          className="h-10 w-10 items-center justify-center rounded-full bg-oestra-purple disabled:opacity-50"
-        >
-          <Send size={16} color="#FFFFFF" />
-        </Pressable>
+
+        <View style={styles.toolbar}>
+          <Pressable
+            onPress={() => {
+              Alert.alert(t("chat.addAttachmentTitle"), "", [
+                { text: t("chat.pickPhoto"), onPress: () => void pickImage() },
+                { text: t("chat.pickFile"), onPress: () => void pickFile() },
+                { text: t("common.cancel"), style: "cancel" },
+              ]);
+            }}
+            disabled={loading}
+            style={styles.iconBtn}
+            accessibilityLabel={t("chat.addAttachment")}
+          >
+            <Paperclip size={20} color="#3D2B4E" />
+          </Pressable>
+
+          <View style={styles.toolbarSpacer} />
+
+          <ChatSpeechAccessory value={value} onChangeText={setValue} disabled={loading} />
+
+          <Pressable
+            onPress={() => void handleSend()}
+            disabled={!canSend}
+            style={[styles.sendBtn, !canSend && styles.sendBtnDisabled]}
+            accessibilityLabel={locale === "en" ? "Send" : "发送"}
+          >
+            <Send size={16} color="#FFFFFF" />
+          </Pressable>
+        </View>
       </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    borderTopWidth: 1,
+    borderTopColor: "#E8E4DD",
+    backgroundColor: "#FAF7F2",
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
+    flexShrink: 0,
+  },
+  progressWrap: {
+    marginBottom: 8,
+  },
+  progressLabel: {
+    fontSize: 12,
+    color: "#3D2B4E",
+    marginBottom: 4,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: "#E8E4DD",
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 999,
+    backgroundColor: "#3D2B4E",
+  },
+  pendingScroll: {
+    marginBottom: 8,
+  },
+  pendingChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#E8E4DD",
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    marginRight: 8,
+  },
+  pendingText: {
+    maxWidth: 140,
+    fontSize: 12,
+    color: "#3D2B4E",
+    marginRight: 4,
+  },
+  composer: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E8E4DD",
+    backgroundColor: "#FFFFFF",
+    padding: 12,
+  },
+  fieldLabel: {
+    fontSize: 11,
+    color: "#6B6770",
+    marginBottom: 6,
+  },
+  textInput: {
+    minHeight: 48,
+    maxHeight: 120,
+    borderWidth: 1,
+    borderColor: "#E8E4DD",
+    borderRadius: 12,
+    backgroundColor: "#FAF7F2",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    lineHeight: 22,
+    color: "#3D2B4E",
+  },
+  toolbar: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 10,
+  },
+  iconBtn: {
+    padding: 8,
+  },
+  toolbarSpacer: {
+    flex: 1,
+  },
+  sendBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#3D2B4E",
+    marginLeft: 8,
+  },
+  sendBtnDisabled: {
+    opacity: 0.45,
+  },
+});

@@ -7,7 +7,7 @@ export async function syncUserProfileEmail(userId: string, email: string | null 
 
   // Difference from Next.js server actions: in RN we sync profile metadata client-side after auth events.
   const { error } = await supabase.from("profiles").upsert({
-    user_id: userId,
+    id: userId,
     email,
   });
 

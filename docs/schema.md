@@ -3,14 +3,14 @@
 | 项目 | 说明 |
 |------|------|
 | **数据库** | Supabase (PostgreSQL) |
-| **Schema 版本** | v2.0 |
+| **Schema 版本** | v2.1 |
 | **最后更新** | 2026-05-01 |
 
 ---
 
 ## 架构总览
 
-数据按分层组织：**账号层**保存身份与档案；**记忆层（L0）**保存用户产生的原始记录与对话；**理解层（L1）**保存 AI 提炼的结构化画像；**输出层**保存面向用户的生成内容；**知识层**保存可供检索的专业知识（非用户私有行）。
+数据按分层组织：**账号层**保存身份与档案；**记忆层（L0）**保存用户产生的原始记录与对话；**健康数据层**保存设备高频客观样本；**理解层（L1）**保存 AI 提炼的画像与洞察事件；**输出层**保存面向用户的生成内容；**知识层**保存可供检索的专业知识（非用户私有行）。
 
 ### 数据架构分层
 
@@ -24,13 +24,19 @@
 - `chat_sessions` — 对话会话  
 - `chat_messages` — 对话消息（含 AI 提取的 `metadata`）  
 - `cycle_logs` — 月经周期记录  
-- `symptom_logs` — 多类型日常记录（症状 / 情绪 / 能量 / 睡眠等）  
+- `symptom_logs` — **主观**日常记录（情绪 / 症状 / 能量等，日粒度；来源含手动、对话抽取、附件导入；**非** HealthKit 高频明细的主存储）  
 
-**理解层（Understanding Layer）— L1 AI 生成的理解**
+**健康数据层（Health Data Layer）— HealthKit / Health Connect 自动同步**
 
-- `user_insights` — AI 用户画像（周期性更新，版本化管理）  
+- `health_records` — 客观健康样本主表（心率、睡眠段落、步数等细粒度或聚合行）  
+- `health_sync_log` — 每次同步任务的审计与计数  
 
-**输出层（Output Layer）— AI 生成的面向用户的内容**
+**理解层（Understanding Layer）— L1 AI 生成**
+
+- `user_insights` — 用户画像（版本化 JSON）  
+- `insight_events` — 洞察事件（周报、预测、关联发现等；含投递与反馈字段）  
+
+**输出层（Output Layer）**
 
 - `daily_states` — 「今天的你」每日状态卡片  
 - `self_book_chapters` — 自我之书章节  
@@ -40,11 +46,17 @@
 
 - `knowledge_base` — RAG 向量知识库  
 
+**分工说明（`symptom_logs` vs `health_records`）**
+
+- `health_records`：设备采集的客观结构化数据；粒度可细（如每数分钟心率）；AI 分析身体信号的主数据源之一。  
+- `symptom_logs`：主观感受与低频次记录；手动、对话抽取（`ai_extracted`）或附件导入；与 `health_records` **互补**，对话上下文中常同时读取以做跨维度解释（例如 HRV 与用户自述情绪的对应）。  
+
 ---
 
 ## 表说明
 
-以下 **11 张表**：6 张既有表（含 v2 新增字段）+ 5 张本次新增表。
+以下 **14 张 public 业务表**（含迁移 `005_health_insight_pipeline` 新增/扩展）：账号 2 + 记忆 4 + 健康 2 + 理解 2 + 输出 3 + 知识 1。  
+（验证：`information_schema.columns` 按 `table_name` 分组计数应列出上述表。）  
 
 ---
 
@@ -130,7 +142,59 @@
 | notes | text | NULLABLE | 备注 |
 | created_at | timestamptz | NOT NULL | 创建时间 |
 | updated_at | timestamptz | NOT NULL | 更新时间 |
-| log_type | text | NOT NULL, DEFAULT `'symptom'` | `symptom` \| `mood` \| `energy` \| `sleep` \| `exercise` \| `diet` \| `other` |
+| log_type | text | NOT NULL, DEFAULT `'symptom'` | `symptom` \| `mood` \| `energy` \| `sleep` \| `exercise` \| `diet` \| `other` 等 |
+| source | text | NOT NULL, DEFAULT `'manual'` | `manual` \| `healthkit` \| `health_connect` \| `chat_import` \| `ai_extracted`（设备明细请用 `health_records`） |
+
+---
+
+## health_records
+
+**用途：** 存储 HealthKit / Health Connect 同步的结构化健康样本（及可选 `manual` / `ai_inferred`）；**高频、客观**，与 `symptom_logs` 日粒度主观记录分离。  
+**数据层：** Health Data（L0 设备事实）  
+**关联表：** `auth.users`（`user_id`）  
+**更新频率：** 客户端同步管道批量 upsert  
+
+| 字段名 | 类型 | 说明 |
+|--------|------|------|
+| id | uuid | 主键 |
+| user_id | uuid | 用户 |
+| category | text | 大类：`reproductive` \| `sleep` \| `heart` \| `activity` \| `body` \| `nutrition` \| `mental` \| `symptom` |
+| data_type | text | 细类型（如 `heart_rate`、`sleep_session`、`steps` 等，与 App 枚举对齐） |
+| value_numeric | float | 数值 |
+| value_text | text | 类别/枚举型值 |
+| unit | text | 单位 |
+| recorded_date | date | 业务日期 |
+| start_time / end_time | timestamptz | 样本起止（可空） |
+| source | text | `healthkit` \| `health_connect` \| `manual` \| `ai_inferred` |
+| source_device / source_app | text | 设备与来源 App |
+| cycle_day / cycle_phase | int / text | 写入时由 App 根据周期上下文填入（便于按周期阶段查询） |
+| is_aggregated | boolean | 是否聚合值 |
+| raw_data | jsonb | 原始载荷 |
+| start_time_dedup | timestamptz | **生成列** `COALESCE(start_time, epoch)`，用于去重与 Supabase upsert |
+| created_at / updated_at | timestamptz | 时间戳 |
+
+唯一索引 **`idx_hr_dedup_key`**（迁移 `006_health_records_upsert_unique.sql`）：`(user_id, recorded_date, data_type, source, start_time_dedup)`，**非部分索引**，以便 PostgREST `upsert` 的 `onConflict` 能匹配（部分索引会导致同步报错）。
+
+---
+
+## health_sync_log
+
+**用途：** 单次同步任务的状态、计数与错误信息，便于排查与对账。  
+**数据层：** Health Data（运维审计）  
+
+| 字段名 | 类型 | 说明 |
+|--------|------|------|
+| id | uuid | 主键 |
+| user_id | uuid | 用户 |
+| source | text | `healthkit` \| `health_connect` |
+| sync_type | text | `full` \| `incremental` \| `manual` |
+| data_types_requested | text[] | 请求的指标类型列表 |
+| date_range_start / date_range_end | date | 同步日期范围 |
+| status | text | `pending` \| `syncing` \| `completed` \| `failed` \| `partial` |
+| records_fetched / inserted / skipped / failed | int | 计数 |
+| error_message / error_details | text / jsonb | 失败信息 |
+| started_at / completed_at / duration_ms | timestamptz / int | 耗时 |
+| created_at | timestamptz | 创建时间 |
 
 ---
 
@@ -190,6 +254,10 @@
 | state_text | text | NOT NULL | 主屏短文案（建议约 50 字内） |
 | generated_at | timestamptz | NOT NULL, DEFAULT now() | 生成时间 |
 | viewed_at | timestamptz | NULLABLE | 用户首次看到该卡片的时间 |
+| primary_insight_id | uuid | NULLABLE，FK → `insight_events(id)` | 当日卡片主洞察 |
+| data_dimensions | text[] | NULLABLE | 卡片依赖的数据维度标签 |
+| health_summary | jsonb | NULLABLE | 来自 `health_records` + `symptom_logs` 的结构化摘要 |
+| led_to_chat | boolean | NOT NULL, DEFAULT false | 是否引导用户进入对话 |
 
 唯一约束：`UNIQUE (user_id, date)`。
 
@@ -213,6 +281,37 @@
 | is_current | boolean | NOT NULL, DEFAULT true | 是否为当前生效版本 |
 
 部分唯一索引：每个 `user_id` 至多一行 `is_current = true`。
+
+---
+
+## insight_events
+
+**用途：** 存储 AI 生成的洞察实例（微时刻、周报、预测验证、跨维度关联等），并跟踪计划投递、已读与用户反馈。  
+**数据层：** Understanding（**L1** 产品化输出）  
+**关联表：** `auth.users`；可选 `insight_events`（`related_insight_id`）、`chat_sessions`、`self_book_chapters`  
+**更新频率：** 由 Edge / 服务角色写入；用户端仅读与更新反应字段  
+
+| 字段名 | 类型 | 说明 |
+|--------|------|------|
+| id | uuid | 主键 |
+| user_id | uuid | 用户 |
+| insight_type | text | 如 `weekly_letter`、`correlation_discovery`、`pattern_repeat` 等 |
+| title / content | text | 标题与正文 |
+| data_dimensions | text[] | 依赖的数据维度 |
+| data_date_range_start / end | date | 数据覆盖区间 |
+| cycle_day / cycle_phase / onboarding_day | int / text / int | 上下文 |
+| related_insight_id | uuid | 关联上一条洞察 |
+| linked_chat_session_id | uuid | 关联会话 |
+| linked_self_book_chapter_id | uuid | 关联自我之书章节 |
+| scheduled_for / delivered_at / viewed_at | timestamptz | 投递与阅读时间 |
+| user_reaction / user_feedback | text | 如 `liked` \| `dismissed` \| `replied` 与自由反馈 |
+| confidence_score | float | 模型置信度 |
+| model_used / prompt_tokens | text / int | 成本与追溯 |
+| is_delivered / is_read | boolean | 投递与已读标记 |
+| created_at | timestamptz | 创建时间 |
+
+**RLS：** 用户可读、可更新自己的行；**插入**仅服务角色（客户端无 blanket INSERT）。  
+**产品写入：** 首次健康历史同步成功后，Edge **`health-first-aha`** 以 JWT 识别用户、用 service role **幂等**插入一条 `insight_type = historical_pattern`、固定标题「第一个「啊哈时刻」」的行（已存在则跳过），便于「洞察/时间轴」产品面拉取。
 
 ---
 
@@ -262,6 +361,8 @@
 | response_at | timestamptz | NULLABLE | 回应时间 |
 | linked_session_id | uuid | FK → chat_sessions(id), NULLABLE | 若形成会话则关联 |
 | created_at | timestamptz | NOT NULL, DEFAULT now() | 记录创建时间 |
+| source_insight_id | uuid | NULLABLE，FK → `insight_events(id)` | 触发本条主动消息的洞察 |
+| onboarding_day | int4 | NULLABLE | 用户 onboarding 日序（若适用） |
 
 ---
 
@@ -308,15 +409,23 @@ erDiagram
   AUTH_USERS ||--o| HORMONE_PROFILES : "user_id"
   AUTH_USERS ||--o{ CYCLE_LOGS : "user_id"
   AUTH_USERS ||--o{ SYMPTOM_LOGS : "user_id"
+  AUTH_USERS ||--o{ HEALTH_RECORDS : "user_id"
+  AUTH_USERS ||--o{ HEALTH_SYNC_LOG : "user_id"
   AUTH_USERS ||--o{ CHAT_SESSIONS : "user_id"
   AUTH_USERS ||--o{ CHAT_MESSAGES : "user_id"
   AUTH_USERS ||--o{ DAILY_STATES : "user_id"
   AUTH_USERS ||--o{ USER_INSIGHTS : "user_id"
+  AUTH_USERS ||--o{ INSIGHT_EVENTS : "user_id"
   AUTH_USERS ||--o{ SELF_BOOK_CHAPTERS : "user_id"
   AUTH_USERS ||--o{ AI_PROACTIVE_LOG : "user_id"
 
   CHAT_SESSIONS ||--o{ CHAT_MESSAGES : "session_id"
   CHAT_SESSIONS ||--o{ AI_PROACTIVE_LOG : "linked_session_id"
+  CHAT_SESSIONS ||--o{ INSIGHT_EVENTS : "linked_chat_session_id"
+  SELF_BOOK_CHAPTERS ||--o{ INSIGHT_EVENTS : "linked_self_book_chapter_id"
+  INSIGHT_EVENTS ||--o{ INSIGHT_EVENTS : "related_insight_id"
+  INSIGHT_EVENTS ||--o{ DAILY_STATES : "primary_insight_id"
+  INSIGHT_EVENTS ||--o{ AI_PROACTIVE_LOG : "source_insight_id"
 
   AUTH_USERS {
     uuid id PK
@@ -335,6 +444,14 @@ erDiagram
     uuid id PK
     uuid user_id FK
   }
+  HEALTH_RECORDS {
+    uuid id PK
+    uuid user_id FK
+  }
+  HEALTH_SYNC_LOG {
+    uuid id PK
+    uuid user_id FK
+  }
   CHAT_SESSIONS {
     uuid id PK
     uuid user_id FK
@@ -349,6 +466,10 @@ erDiagram
     uuid user_id FK
   }
   USER_INSIGHTS {
+    uuid id PK
+    uuid user_id FK
+  }
+  INSIGHT_EVENTS {
     uuid id PK
     uuid user_id FK
   }
@@ -375,8 +496,8 @@ erDiagram
 1. **注册 → 建档对话 → 写入路径**  
    用户注册后写入 `profiles`；建档对话创建 `chat_sessions`（`session_type = onboarding`）与 `chat_messages`；用户填写的周期与目标进入 `hormone_profiles`，并可同步 `cycle_logs` / `symptom_logs`。
 
-2. **日常对话 → AI 提取 → L0 存储 → 周期提炼 → L1 更新**  
-   消息进入 `chat_messages`；抽取结果写入 `metadata`；周期与症状类记录持续积累在 `cycle_logs`、`symptom_logs`。后台任务聚合生成新的 `user_insights` 行，旧版本 `is_current = false`，新版本 `is_current = true`。
+2. **日常对话 → AI 提取 → L0 存储 → 设备同步 → L1 更新**  
+   消息进入 `chat_messages`；Haiku 结构化抽取写入 `metadata`，高置信度条目写入 `symptom_logs`（`source = ai_extracted`）。HealthKit/Health Connect 明细写入 `health_records`，每次同步写 `health_sync_log`。周任务 `weekly-insight-update` 汇总 L0 与设备数据，版本化更新 `user_insights`，并可插入 `insight_events`。
 
 3. **L1 画像 → system prompt**  
    当前版本的 `user_insights.insight_data` 注入模型 system 侧，使回复个性化且一致。

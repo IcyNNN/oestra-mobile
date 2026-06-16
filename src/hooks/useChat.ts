@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { sendChatMessage } from "../lib/anthropic";
-import { createAttachmentSignedUrl, uploadPendingAttachments } from "../lib/chatAttachmentUpload";
+import { sendChatMessage, type ChatClientHints } from "../lib/anthropic";
+import {
+  createAttachmentSignedUrl,
+  formatAttachmentBytes,
+  uploadPendingAttachments,
+} from "../lib/chatAttachmentUpload";
 import { supabase } from "../lib/supabase";
+import { refreshTideStar, localTodayIso } from "../lib/tideStarSync";
 
-import type { ChatAttachmentMeta } from "../types/chatAttachment";
-import type { PendingAttachment } from "../types/chatAttachment";
+import type {
+  AttachmentUploadProgressEvent,
+  ChatAttachmentMeta,
+  ChatUploadProgressUi,
+  PendingAttachment,
+} from "../types/chatAttachment";
 
 export interface ChatMessage {
   id: string;
@@ -19,10 +28,33 @@ interface UseChatReturn {
   messages: ChatMessage[];
   isLoading: boolean;
   error: string | null;
+  /** 附件读取/上传进度；纯文字发送时为 null */
+  uploadProgress: ChatUploadProgressUi | null;
   sendMessage: (content: string, pendingAttachments?: PendingAttachment[]) => Promise<void>;
   loadSession: (sessionId: string) => Promise<void>;
   createNewSession: () => Promise<void>;
   currentSessionId: string | null;
+}
+
+function fractionFromUploadEvent(e: AttachmentUploadProgressEvent): number {
+  const n = Math.max(1, e.fileTotal);
+  const slot = 1 / n;
+  const base = e.fileIndex * slot;
+  if (e.phase === "read") {
+    return Math.min(0.92, base + 0.18 * slot);
+  }
+  if (e.phase === "upload") {
+    const total =
+      typeof e.bytesExpected === "number" && e.bytesExpected > 0
+        ? e.bytesExpected
+        : undefined;
+    if (total && e.bytes >= 0) {
+      const ratio = Math.min(1, e.bytes / total);
+      return Math.min(0.92, base + (0.12 + 0.78 * ratio) * slot);
+    }
+    return Math.min(0.92, base + 0.55 * slot);
+  }
+  return Math.min(0.92, base + slot);
 }
 
 async function enrichAttachmentsWithUrls(msg: ChatMessage): Promise<ChatMessage> {
@@ -58,11 +90,15 @@ export function useChat(): UseChatReturn {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<ChatUploadProgressUi | null>(null);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  /** 上一轮 Edge 返回的追问 / check-in 提示，随下一次发送回传。 */
+  const [clientHints, setClientHints] = useState<ChatClientHints>({});
 
   const createNewSession = useCallback(async () => {
     setCurrentSessionId(null);
     setMessages([]);
+    setClientHints({});
   }, []);
 
   const loadSession = useCallback(async (sessionId: string) => {
@@ -141,29 +177,74 @@ export function useChat(): UseChatReturn {
 
         let refs = undefined;
         if (hasFiles && pendingAttachments) {
-          refs = await uploadPendingAttachments(uid, pendingAttachments);
+          setUploadProgress({ fraction: 0.04, label: "准备附件…" });
+          refs = await uploadPendingAttachments(uid, pendingAttachments, (e) => {
+            let size = "";
+            if (
+              typeof e.bytesExpected === "number" &&
+              e.bytesExpected > 0 &&
+              e.bytes >= 0
+            ) {
+              size = ` · ${formatAttachmentBytes(e.bytes)}/${formatAttachmentBytes(e.bytesExpected)}`;
+            } else if (e.bytes > 0) {
+              size = ` · ${formatAttachmentBytes(e.bytes)}`;
+            }
+            const phase =
+              e.phase === "read" ? "读取" : e.phase === "upload" ? "上传" : "已上传";
+            const hint = e.statusHint ? ` ${e.statusHint}` : "";
+            setUploadProgress({
+              fraction: fractionFromUploadEvent(e),
+              label: `${phase} ${e.fileIndex + 1}/${e.fileTotal} · ${e.fileName}${size}${hint}`,
+            });
+          });
         }
 
         const textForApi = trimmed || "（见附件）";
-        const response = await sendChatMessage(textForApi, currentSessionId, refs);
+        setUploadProgress((prev) =>
+          hasFiles ? { fraction: 0.94, label: "正在生成回复…" } : prev,
+        );
+        const response = await sendChatMessage(
+          textForApi,
+          currentSessionId,
+          refs,
+          {
+            ...clientHints,
+            client_local_date: localTodayIso(),
+          },
+        );
 
+        setUploadProgress(null);
         setCurrentSessionId(response.session_id);
+        setClientHints({
+          pending_clarifications:
+            response.pending_clarifications && response.pending_clarifications.length > 0
+              ? response.pending_clarifications
+              : undefined,
+          checkin_dimensions:
+            response.should_checkin && response.checkin_dimensions?.length
+              ? response.checkin_dimensions
+              : undefined,
+          body_checkin_done_today: clientHints.body_checkin_done_today,
+        });
         await loadSession(response.session_id);
+        await refreshTideStar(localTodayIso(), { recompute: false });
       } catch (e) {
         setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
         const message = e instanceof Error ? e.message : "发送失败，请稍后重试。";
         setError(message);
       } finally {
+        setUploadProgress(null);
         setIsLoading(false);
       }
     },
-    [currentSessionId, isLoading, loadSession],
+    [currentSessionId, isLoading, loadSession, clientHints],
   );
 
   return {
     messages,
     isLoading,
     error,
+    uploadProgress,
     sendMessage: send,
     loadSession,
     createNewSession,

@@ -1,9 +1,10 @@
 {
   "expo": {
     "name": "Oestra",
+    "owner": "icynnn",
     "slug": "oestra",
     "scheme": "oestra",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -14,24 +15,44 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.oestra.app",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSHealthShareUsageDescription": "Oestra uses your health data to provide personalized cycle and hormone insights.",
-        "NSHealthUpdateUsageDescription": "Oestra saves your cycle and symptom data to Apple Health."
+        "NSHealthUpdateUsageDescription": "Oestra saves your cycle and symptom data to Apple Health.",
+        "NSSpeechRecognitionUsageDescription": "Allow Oestra to transcribe your speech into text.",
+        "NSMicrophoneUsageDescription": "Allow Oestra to use the microphone for voice input."
       },
       "entitlements": {
-        "com.apple.developer.healthkit": true,
-        "com.apple.developer.healthkit.access": []
+        "com.apple.developer.healthkit": true
       }
     },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#FAF7F2"
       },
-      "package": "com.oestra.app"
+      "package": "com.oestra.app",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "EXPO_PUBLIC_SUPABASE_URL": "https://yamoiktavldpaenuaopt.supabase.co",
+      "EXPO_PUBLIC_SUPABASE_ANON_KEY": "",
+      "EXPO_PUBLIC_SKIP_HEALTH_NATIVE": "0",
+      "router": {},
+      "eas": {
+        "projectId": "62d59c31-a5f6-4f15-a066-c8b70129377e"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/62d59c31-a5f6-4f15-a066-c8b70129377e"
+    }
   }
 }

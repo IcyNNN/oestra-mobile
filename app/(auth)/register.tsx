@@ -10,7 +10,8 @@ import {
   View,
 } from "react-native";
 
-import { supabase } from "../../src/lib/supabase";
+import { SupabaseConfigBanner } from "../../src/components/auth/SupabaseConfigBanner";
+import { formatAuthErrorMessage, isSupabaseConfigured, supabase } from "../../src/lib/supabase";
 import { syncUserProfileEmail } from "../../src/lib/profileSync";
 
 export default function RegisterScreen() {
@@ -29,6 +30,11 @@ export default function RegisterScreen() {
     }
     if (password.length < 6) {
       setError("密码至少需要6位。");
+      return;
+    }
+
+    if (!isSupabaseConfigured()) {
+      setError("Supabase 未配置，无法注册。请查看上方说明。");
       return;
     }
 
@@ -63,8 +69,7 @@ export default function RegisterScreen() {
       setPendingVerifyEmail(null);
       router.replace("/onboarding");
     } catch (e) {
-      const message = e instanceof Error ? e.message : "注册失败，请稍后重试。";
-      setError(message);
+      setError(formatAuthErrorMessage(e, "注册失败，请稍后重试。"));
     } finally {
       setLoading(false);
     }
@@ -82,6 +87,7 @@ export default function RegisterScreen() {
         </View>
 
         <View className="mt-20 gap-4">
+          <SupabaseConfigBanner />
           <TextInput
             value={email}
             onChangeText={setEmail}

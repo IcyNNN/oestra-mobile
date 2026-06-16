@@ -12,7 +12,12 @@ export function useHealthSync() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSynced, setLastSynced] = useState<Date | null>(null);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
-  const [lastResult, setLastResult] = useState<{ synced: number; errors: number } | null>(null);
+  const [lastResult, setLastResult] = useState<{
+    synced: number;
+    errors: number;
+    fetched: number;
+    errorMessage?: string;
+  } | null>(null);
 
   const refreshPermission = useCallback(async () => {
     const ok = await checkHealthPermissions();
